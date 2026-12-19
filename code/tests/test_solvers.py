@@ -12,8 +12,8 @@ def toy(t, y, p):
     return -p["k"] * y
 
 
-def max_error(h):
-    t, y = solve(toy, [1.0], (0.0, 4.0), h, {"k": K}, "euler")
+def max_error(h, method="euler"):
+    t, y = solve(toy, [1.0], (0.0, 4.0), h, {"k": K}, method)
     return np.max(np.abs(y[:, 0] - np.exp(-K * t)))
 
 
@@ -54,3 +54,23 @@ def test_models_stay_non_negative(name):
     t, y = run(scenario(name), 5.0)
     assert np.all(y[:, 0] > 0)
     assert np.all(y[:, 2:] >= -1e-9) if y.shape[1] > 2 else True
+
+def test_rk2_second_order():
+    e1, e2 = max_error(0.1, "rk2"), max_error(0.01, "rk2")
+    assert 80 < e1 / e2 < 120        # الخطأ يصغر حوالي 100 مرة
+
+
+def test_rk2_fitted_order():
+    hs = [0.4, 0.2, 0.1, 0.05]
+    assert abs(fitted_order(hs, [max_error(h, "rk2") for h in hs]) - 2.0) < 0.15
+
+
+def test_rk2_more_accurate_than_euler():
+    assert max_error(0.1, "rk2") < max_error(0.1, "euler")
+
+
+def test_rk2_runs_on_real_model():
+    from params import scenario
+    from solvers import run
+    t, y = run(scenario("meal_L3"), 5.0, "rk2")
+    assert np.all(y[:, 0] > 0)

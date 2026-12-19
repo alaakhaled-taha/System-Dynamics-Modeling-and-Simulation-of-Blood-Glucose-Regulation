@@ -25,8 +25,18 @@ def euler(f, y0, t_span, h, p):
         y[k + 1] = y[k] + h * f(t[k], y[k], p)
     return t, y
 
+def rk2(f, y0, t_span, h, p):
+    """RK2 midpoint (order 2)."""
+    t = time_grid(*t_span, h)
+    y = np.empty((t.size, len(y0)))
+    y[0] = y0
+    for k in range(t.size - 1):
+        k1 = f(t[k], y[k], p)
+        k2 = f(t[k] + h / 2, y[k] + (h / 2) * k1, p)
+        y[k + 1] = y[k] + h * k2
+    return t, y
 
-METHODS = {"euler": euler}
+METHODS = {"euler": euler, "rk2": rk2}
 
 
 def check_breaks_on_grid(t_span, h, breaks):
