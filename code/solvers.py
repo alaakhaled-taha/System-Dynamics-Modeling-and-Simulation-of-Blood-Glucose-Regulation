@@ -1,11 +1,17 @@
-"""Fixed-step Forward Euler solver.
+"""Fixed-step solvers (Euler, RK2 midpoint) and a high-accuracy reference solver.
 
 Contract: solve(f, y0, t_span, h, p, method) -> (t, y)
     t : array of shape (N+1,), t_k = t0 + k*h
     y : array of shape (N+1, n_states)
-    method in {"euler"}
+    method in {"euler", "rk2", "ref"}
+
+The reference solver (scipy DOP853, tight tolerances) is used only as ground truth
+for error measurement, not as a third method. It is integrated piecewise between
+input discontinuities (meal / bolus pulse edges, given in p["breaks"]), so its
+accuracy is not spoiled by the jumps.
 """
 import numpy as np
+from scipy.integrate import solve_ivp
 
 
 def time_grid(t0, t_end, h):
@@ -36,7 +42,35 @@ def rk2(f, y0, t_span, h, p):
         y[k + 1] = y[k] + h * k2
     return t, y
 
-METHODS = {"euler": euler, "rk2": rk2}
+
+def reference(f, y0, t_span, h, p, rtol=1e-11, atol=1e-13):
+    """High-accuracy solution on the same grid as the fixed-step methods.
+
+    Integrates each interval between consecutive break points separately. Inside an
+    interval the time passed to f is clamped a hair inside the interval, so pulse
+    inputs keep the value they have on that interval even at its end points.
+    """
+    t0, t_end = t_span
+    t = time_grid(t0, t_end, h)
+    y = np.empty((t.size, len(y0)))
+    cuts = [t0] + [b for b in p.get("breaks", ()) if t0 < b < t_end] + [t_end]
+    y_start = np.asarray(y0, dtype=float)
+    eps = 1e-9
+    for a, b in zip(cuts[:-1], cuts[1:]):
+        def rhs(tt, yy, a=a, b=b):
+            return f(min(max(tt, a + eps), b - eps), yy, p)
+
+        sol = solve_ivp(rhs, (a, b), y_start, method="DOP853", rtol=rtol, atol=atol,
+                        dense_output=True, max_step=1.0)
+        if not sol.success:
+            raise RuntimeError(sol.message)
+        mask = (t >= a - 1e-12) & (t <= b + 1e-12)
+        y[mask] = sol.sol(np.clip(t[mask], a, b)).T
+        y_start = sol.y[:, -1]
+    return t, y
+
+
+METHODS = {"euler": euler, "rk2": rk2, "ref": reference}
 
 
 def check_breaks_on_grid(t_span, h, breaks):
@@ -57,7 +91,8 @@ def solve(f, y0, t_span, h, p, method="euler"):
     """Dispatcher used by every experiment."""
     if method not in METHODS:
         raise ValueError(f"method must be one of {list(METHODS)}")
-    check_breaks_on_grid(t_span, h, p.get("breaks", ()))
+    if method != "ref":  # the reference integrates between edges, so any grid works
+        check_breaks_on_grid(t_span, h, p.get("breaks", ()))
     return METHODS[method](f, y0, t_span, h, p)
 
 
